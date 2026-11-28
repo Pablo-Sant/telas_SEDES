@@ -295,13 +295,13 @@ function renderLauncherView() {
       </div>
       <div class="eyebrow">OBSERVATÓRIO DE DADOS SEDES</div>
       <h1>Selecione o módulo de acesso</h1>
-      <p>Escolha entre o aplicativo mobile de coleta em campo ou o painel institucional de análise e governança.</p>
+      <p>Escolha o fluxo de entrevista em campo, o painel institucional ou a pesquisa temática externa.</p>
       <div class="launcher-actions">
         <button type="button" class="launcher-option interviewer" data-action="enter-interviewer">
           <span class="launcher-option-icon">${icon('smartphone')}</span>
           <span class="launcher-option-copy">
             <strong>Fluxo do Entrevistador</strong>
-            <small>Aplicativo mobile offline-first para coleta em campo</small>
+            <small>Aplicativo para coleta de dados em campo</small>
           </span>
           ${icon('chevron')}
         </button>
@@ -310,6 +310,14 @@ function renderLauncherView() {
           <span class="launcher-option-copy">
             <strong>Painel Institucional</strong>
             <small>Login para Membro da SEDES e Administrador</small>
+          </span>
+          ${icon('chevron')}
+        </button>
+        <button type="button" class="launcher-option forms-btn" data-action="enter-external-forms">
+          <span class="launcher-option-icon">${icon('clipboard')}</span>
+          <span class="launcher-option-copy">
+            <strong>Formulário eletrônico externo</strong>
+            <small>Pesquisa temática anônima · versão desktop ou mobile</small>
           </span>
           ${icon('chevron')}
         </button>
@@ -329,12 +337,14 @@ function renderPortal() {
   const authView = $('#auth-view');
   const appShell = $('#app-shell');
   const interviewerView = $('#interviewer-view');
+  const externalFormsView = $('#external-forms-view');
 
   if (state.portalMode === 'launcher') {
     launcher.hidden = false;
     authView.hidden = true;
     appShell.hidden = true;
     interviewerView.hidden = true;
+    externalFormsView.hidden = true;
     document.title = 'Observatório SEDES · Alagoinhas';
     renderLauncherView();
     return;
@@ -351,14 +361,25 @@ function renderPortal() {
     return;
   }
 
+  if (state.portalMode === 'external-forms') {
+    authView.hidden = true;
+    appShell.hidden = true;
+    interviewerView.hidden = true;
+    externalFormsView.hidden = false;
+    document.title = 'Pesquisa de diversidade e cidadania · SEDES';
+    window.SedesExternalForms?.mount();
+    return;
+  }
+
   interviewerView.hidden = true;
+  externalFormsView.hidden = true;
   renderAuthenticatedApp();
 }
 
 function restoreSession() {
   try {
     const savedMode = sessionStorage.getItem(PORTAL_MODE_KEY);
-    if (savedMode === 'panel' || savedMode === 'interviewer' || savedMode === 'launcher') {
+    if (savedMode === 'panel' || savedMode === 'interviewer' || savedMode === 'external-forms' || savedMode === 'launcher') {
       state.portalMode = savedMode;
     }
     const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
@@ -1387,6 +1408,7 @@ document.addEventListener('click', async event => {
 
   if (action === 'enter-interviewer') { enterMode('interviewer'); return; }
   if (action === 'enter-panel') { enterMode('panel'); return; }
+  if (action === 'enter-external-forms') { enterMode('external-forms'); return; }
   if (action === 'back-to-launcher') { enterMode('launcher'); return; }
 
   if (action === 'toggle-password') {

@@ -44,6 +44,14 @@ Se o comando `py` não estiver disponível, tente `python -m http.server 8000`.
 
 - Interface móvel demonstrativa para o trabalho de entrevista em campo.
 
+### Formulário eletrônico externo
+
+- Pesquisa temática anônima e voluntária de diversidade e cidadania.
+- Na entrada do fluxo, escolha a apresentação desktop ou mobile.
+- O questionário percorre apresentação, consentimento, três etapas de perguntas, revisão e conclusão.
+- Também há telas demonstrativas de desistência, falha no envio, pesquisa encerrada e formulário indisponível.
+- Para abrir diretamente os estados alternativos, use `?form=falha`, `?form=encerrada` ou `?form=indisponivel` no endereço local, por exemplo `http://localhost:8000/?form=encerrada`.
+
 ## Dados e limitações
 
 - A base analítica é sintética, gerada localmente no navegador para demonstrar variações e cruzamentos dos filtros. Não representa pessoas ou estatísticas reais.
