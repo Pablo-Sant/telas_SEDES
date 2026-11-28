@@ -115,6 +115,11 @@ const state = {
   recordType: 'all',
   collectionApplied: {},
   analyticsApplied: {},
+  databaseMeta: {
+    source: 'Base demonstrativa do Observatório',
+    updatedAt: '28 nov 2026, 09:42',
+    reference: 'Ciclo Censitário 2026'
+  },
   approvalFilter: 'pending',
   users: [
     { id: 'u1', name: 'Carla Mendes', email: 'carla.mendes@sedes.ba.gov.br', profile: 'Administrador da SEDES', active: true, last: 'Hoje, 09:42', initials: 'CM' },
@@ -171,6 +176,61 @@ const filterOptions = {
   disability: ['Não', 'Física', 'Auditiva', 'Visual', 'Intelectual', 'Psicossocial', 'Múltipla', 'Prefiro não responder'],
   streetSituation: ['Sim', 'Não', 'Prefiro não responder']
 };
+
+function extendDemoDatabase(startId, amount) {
+  let seed = 78421;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const choose = (values) => {
+    const total = values.reduce((sum, [, weight]) => sum + weight, 0);
+    let roll = random() * total;
+    for (const [value, weight] of values) {
+      roll -= weight;
+      if (roll < 0) return value;
+    }
+    return values[values.length - 1][0];
+  };
+  const weightedOptions = (key, weights) => filterOptions[key].map((value, index) => [value, weights[index] ?? 1]);
+  const rows = [];
+  for (let offset = 0; offset < amount; offset++) {
+    const idNumber = startId + offset + 1;
+    const territory = random() < 0.82 ? 'Urbana' : 'Rural';
+    const neighborhood = territory === 'Urbana'
+      ? choose([['Centro', 30], ['Santa Terezinha', 23], ['Jardim Petrolar', 21], ['Alagoinhas Velha', 18], ['Barreiro', 8]])
+      : choose([['Barreiro', 43], ['Alagoinhas Velha', 31], ['Centro', 10], ['Santa Terezinha', 9], ['Jardim Petrolar', 7]]);
+    const age = choose(weightedOptions('age', [7, 15, 16, 22, 17, 13, 10]));
+    const race = choose(weightedOptions('race', [15, 42, 31, 3, 9]));
+    const gender = choose(weightedOptions('gender', [49, 45, 2, 1, 3]));
+    const education = choose(weightedOptions('education', [5, 13, 12, 15, 27, 10, 15, 3]));
+    const orientation = choose(weightedOptions('orientation', [4, 8, 7, 3, 2, 69, 7]));
+    const disability = choose(weightedOptions('disability', [86, 5, 2, 2, 1, 2, 1, 1]));
+    const income = choose(weightedOptions('income', [35, 43, 17, 5]));
+    const streetSituation = choose(weightedOptions('streetSituation', [3, 95, 2]));
+    rows.push({
+      id: `BD-${String(idNumber).padStart(3, '0')}`,
+      name: `Pessoa demonstrativa ${String(idNumber).padStart(3, '0')}`,
+      cpf: `000.000.${String(idNumber % 1000).padStart(3, '0')}-${String((idNumber * 7) % 100).padStart(2, '0')}`,
+      neighborhood,
+      district: territory === 'Urbana' ? 'Sede' : 'Rural',
+      territory,
+      age,
+      race,
+      gender,
+      orientation,
+      education,
+      income,
+      disability,
+      streetSituation,
+      cycle: random() < 0.9 ? '2026' : '2024'
+    });
+  }
+  return rows;
+}
+
+state.database.push(...extendDemoDatabase(state.database.length, 350 - state.database.length));
+state.databaseMeta.source = `Base fictícia de demonstração · ${state.database.length} registros`;
 
 let privateDataTimer = null;
 
@@ -904,28 +964,52 @@ function analyticsFilterSelect(key, label, selected = '') {
   return `<label class="analytics-filter"><span>${label}</span><select name="${key}"><option value="">Todos</option>${filterOptions[key].map(value => `<option value="${escapeHtml(value)}" ${selected === value ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}</select></label>`;
 }
 
-function renderBars(rows, key) {
+const ANALYTICS_MIN_GROUP_SIZE = 5;
+
+function analyticsDisplayCount(count, isFullAccess) {
+  if (!isFullAccess && count > 0 && count < ANALYTICS_MIN_GROUP_SIZE) {
+    return '<span class="suppressed-count" title="Contagem protegida para grupos menores que cinco">&lt;5</span>';
+  }
+  return String(count);
+}
+
+function analyticsPlainCount(count, isFullAccess) {
+  return !isFullAccess && count > 0 && count < ANALYTICS_MIN_GROUP_SIZE ? '&lt;5' : String(count);
+}
+
+function analyticsBarWidth(count, max, isFullAccess) {
+  if (!isFullAccess && count > 0 && count < ANALYTICS_MIN_GROUP_SIZE) return 7;
+  return Math.round(count / Math.max(1, max) * 100);
+}
+
+function renderBars(rows, key, isFullAccess) {
   const entries = Object.entries(countBy(rows, key)).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...entries.map(([, count]) => count));
-  return entries.map(([label, count]) => `<div class="bar-row"><span class="bar-label">${escapeHtml(label)}</span><span class="bar-track"><i style="width:${Math.round(count / max * 100)}%"></i></span><b>${count}</b></div>`).join('') || '<div class="empty-chart">Sem dados para os filtros escolhidos.</div>';
+  const total = rows.length;
+  return entries.map(([label, count]) => {
+    const protectedCount = !isFullAccess && count > 0 && count < ANALYTICS_MIN_GROUP_SIZE;
+    const share = protectedCount ? 'Contagem protegida' : `${Math.round(count / Math.max(1, total) * 100)}% do recorte`;
+    return `<div class="bar-row"><div class="bar-copy"><span class="bar-label">${escapeHtml(label)}</span><small>${share}</small></div><span class="bar-track" role="img" aria-label="${escapeHtml(label)}: ${protectedCount ? 'menos de cinco registros' : `${count} registros`}"><i style="width:${analyticsBarWidth(count, max, isFullAccess)}%"></i></span><b>${analyticsDisplayCount(count, isFullAccess)}</b></div>`;
+  }).join('') || '<div class="empty-chart">Sem dados para os filtros escolhidos.</div>';
 }
 
 function renderAnalyticsBottomSection(rows) {
   if (hasPermission('canViewNonAnonymized')) {
-    return `<section class="panel analytics-table-panel"><div class="panel-header"><div><h2 class="panel-title">Registros do recorte</h2><p class="panel-subtitle">Identificadores ocultos nesta lista; abra um registro para revelar temporariamente os dados.</p></div><button class="button button-outline" data-action="export-collection">${icon('download')} Exportar dados</button></div><div class="table-wrap"><table><thead><tr><th>Registro</th><th>Nome completo (oculto)</th><th>CPF (oculto)</th><th>Bairro</th><th>Faixa etária</th><th>Gênero</th><th>Sexualidade</th><th>Deficiência</th><th>Situação de rua</th><th></th></tr></thead><tbody>${rows.map(record => `<tr><td class="row-primary">${record.id}</td><td class="masked-value">Nome oculto</td><td class="cpf masked-value">***.***.***-**</td><td>${escapeHtml(record.neighborhood)}</td><td>${escapeHtml(record.age)}</td><td>${escapeHtml(record.gender)}</td><td>${escapeHtml(record.orientation)}</td><td>${escapeHtml(record.disability)}</td><td>${escapeHtml(record.streetSituation)}</td><td><button class="table-action" title="Abrir dados do registro" aria-label="Abrir ${record.id}" data-action="view-database-record" data-id="${record.id}">${icon('eye')}</button></td></tr>`).join('') || '<tr><td colspan="10"><div class="empty-state">Nenhum registro para o recorte selecionado.</div></td></tr>'}</tbody></table></div></section>`;
+    return `<section class="panel analytics-table-panel"><div class="panel-header"><div><h2 class="panel-title">Exploração dos registros</h2><p class="panel-subtitle">A identificação permanece protegida até que um administrador abra um registro.</p></div><button class="button button-outline" data-action="export-collection">${icon('download')} Exportar dados</button></div><div class="table-wrap"><table><thead><tr><th>Registro</th><th>Nome completo (oculto)</th><th>CPF (oculto)</th><th>Bairro</th><th>Faixa etária</th><th>Gênero</th><th>Sexualidade</th><th>Deficiência</th><th>Situação de rua</th><th></th></tr></thead><tbody>${rows.map(record => `<tr><td class="row-primary">${record.id}</td><td class="masked-value">Nome oculto</td><td class="cpf masked-value">***.***.***-**</td><td>${escapeHtml(record.neighborhood)}</td><td>${escapeHtml(record.age)}</td><td>${escapeHtml(record.gender)}</td><td>${escapeHtml(record.orientation)}</td><td>${escapeHtml(record.disability)}</td><td>${escapeHtml(record.streetSituation)}</td><td><button class="table-action" title="Abrir dados do registro" aria-label="Abrir ${record.id}" data-action="view-database-record" data-id="${record.id}">${icon('eye')}</button></td></tr>`).join('') || '<tr><td colspan="10"><div class="empty-state">Nenhum registro para o recorte selecionado.</div></td></tr>'}</tbody></table></div></section>`;
   }
 
   const byNeighborhood = Object.entries(countBy(rows, 'neighborhood')).sort((a, b) => b[1] - a[1]);
   const summaryRows = byNeighborhood.map(([neighborhood, total]) => {
     const group = rows.filter(r => r.neighborhood === neighborhood);
     const territory = group[0]?.territory || '—';
-    const topAge = Object.entries(countBy(group, 'age')).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+    const topAgeEntry = Object.entries(countBy(group, 'age')).sort((a, b) => b[1] - a[1])[0];
+    const topAge = total >= ANALYTICS_MIN_GROUP_SIZE && topAgeEntry?.[1] >= ANALYTICS_MIN_GROUP_SIZE ? topAgeEntry[0] : '—';
     const disabilityTotal = group.filter(r => r.disability !== 'Não').length;
     const streetTotal = group.filter(r => r.streetSituation === 'Sim').length;
-    return `<tr><td class="row-primary">${escapeHtml(neighborhood)}</td><td>${escapeHtml(territory)}</td><td><b>${total}</b></td><td>${escapeHtml(topAge)}</td><td>${disabilityTotal}</td><td>${streetTotal}</td></tr>`;
+    return `<tr><td class="row-primary">${escapeHtml(neighborhood)}</td><td>${escapeHtml(territory)}</td><td><b>${analyticsDisplayCount(total, false)}</b></td><td>${escapeHtml(topAge)}</td><td>${analyticsDisplayCount(disabilityTotal, false)}</td><td>${analyticsDisplayCount(streetTotal, false)}</td></tr>`;
   }).join('');
 
-  return `<section class="panel analytics-table-panel"><div class="panel-header"><div><h2 class="panel-title">Resumo por bairro e território</h2><p class="panel-subtitle">Totais e indicadores do recorte atual por território.</p></div><button class="button button-outline" data-action="export-collection">${icon('download')} Exportar dados</button></div><div class="table-wrap"><table><thead><tr><th>Bairro</th><th>Território</th><th>Total de entrevistas</th><th>Faixa etária predominante</th><th>Com deficiência</th><th>Situação de rua</th></tr></thead><tbody>${summaryRows || '<tr><td colspan="6"><div class="empty-state">Nenhum dado para o recorte selecionado.</div></td></tr>'}</tbody></table></div></section>`;
+  return `<section class="panel analytics-table-panel"><div class="panel-header"><div><h2 class="panel-title">Resumo por bairro e território</h2><p class="panel-subtitle">Contagens de grupos com menos de cinco registros são suprimidas para proteger a privacidade.</p></div><button class="button button-outline" data-action="export-collection">${icon('download')} Exportar dados</button></div><div class="table-wrap"><table><thead><tr><th>Bairro</th><th>Território</th><th>Total de entrevistas</th><th>Faixa etária predominante</th><th>Com deficiência</th><th>Situação de rua</th></tr></thead><tbody>${summaryRows || '<tr><td colspan="6"><div class="empty-state">Nenhum dado para o recorte selecionado.</div></td></tr>'}</tbody></table></div></section>`;
 }
 
 function renderAnalytics() {
@@ -935,7 +1019,9 @@ function renderAnalytics() {
   const neighborhoods = Object.entries(countBy(rows, 'neighborhood'));
   const raceCounts = Object.entries(countBy(rows, 'race')).sort((a, b) => b[1] - a[1]);
   const disabledCount = rows.filter(row => row.disability !== 'Não').length;
+  const streetCount = rows.filter(row => row.streetSituation === 'Sim').length;
   const mapCounts = Object.fromEntries(neighborhoods);
+  const maxNeighborhoodCount = Math.max(1, ...neighborhoods.map(([, count]) => count));
   const mapPolygons = [
     { name: 'Santa Terezinha', d: 'M36 45 100 28 129 57 113 94 62 100 32 77' },
     { name: 'Centro', d: 'M133 49 183 36 207 66 191 104 137 102 119 75' },
@@ -943,29 +1029,50 @@ function renderAnalytics() {
     { name: 'Jardim Petrolar', d: 'M51 110 113 103 138 133 120 174 66 169 35 140' },
     { name: 'Alagoinhas Velha', d: 'M144 111 196 108 223 137 209 177 151 182 124 151' }
   ];
-  const mapSvg = mapPolygons.map((zone, index) => `<path class="map-zone map-zone-${index + 1}" d="${zone.d}"/><text x="${index === 0 ? 70 : index === 1 ? 157 : index === 2 ? 235 : index === 3 ? 83 : 169}" y="${index === 0 ? 69 : index === 1 ? 73 : index === 2 ? 78 : index === 3 ? 143 : 148}">${escapeHtml(zone.name)}</text><circle cx="${index === 0 ? 96 : index === 1 ? 172 : index === 2 ? 243 : index === 3 ? 99 : 181}" cy="${index === 0 ? 87 : index === 1 ? 91 : index === 2 ? 94 : index === 3 ? 151 : 159}" r="10"/><text class="map-count" x="${index === 0 ? 96 : index === 1 ? 172 : index === 2 ? 243 : index === 3 ? 99 : 181}" y="${index === 0 ? 90 : index === 1 ? 94 : index === 2 ? 97 : index === 3 ? 154 : 162}">${mapCounts[zone.name] || 0}</text>`).join('');
+  const mapSvg = mapPolygons.map((zone, index) => {
+    const count = mapCounts[zone.name] || 0;
+    const opacity = count === 0 ? 0.13 : !isFullAccess && count < ANALYTICS_MIN_GROUP_SIZE ? 0.27 : 0.24 + (count / maxNeighborhoodCount) * 0.58;
+    const cx = [96, 172, 243, 99, 181][index];
+    const cy = [87, 91, 94, 151, 159][index];
+    const tx = [70, 157, 235, 83, 169][index];
+    const ty = [69, 73, 78, 143, 148][index];
+    return `<path class="map-zone" d="${zone.d}" style="fill-opacity:${opacity.toFixed(2)}"/><text x="${tx}" y="${ty}">${escapeHtml(zone.name)}</text><circle cx="${cx}" cy="${cy}" r="11"/><text class="map-count" x="${cx}" y="${cy + 3}">${analyticsPlainCount(count, isFullAccess)}</text>`;
+  }).join('');
 
   const topStatus = isFullAccess
     ? `<span class="status status-alert">${icon('lock')} Visão completa · Administrador</span>`
     : `<span class="status status-info">${icon('chart')} Painel analítico · Membro SEDES</span>`;
 
   const filterAccessText = isFullAccess
-    ? `${icon('lock')} Dados identificados disponíveis neste perfil; membros veem resultados anonimizados.`
-    : `${icon('filter')} Combine filtros demográficos e territoriais para refinar os indicadores.`;
+    ? `${icon('lock')} Perfil administrador: acesso integral aos registros; a identificação é revelada somente ao abrir um item.`
+    : `${icon('lock')} Resultados anonimizados; grupos com menos de cinco registros têm a contagem protegida.`;
 
   const crossBadge = isFullAccess
-    ? `<span class="status status-info">Dados identificados</span>`
-    : `<span class="status status-info">Dados consolidados</span>`;
+    ? `<span class="status status-info">Acesso integral</span>`
+    : `<span class="status status-info">Contagens protegidas</span>`;
 
-  return `${heading('PAINEL DO OBSERVATÓRIO', 'Análise de dados', 'Explore recortes demográficos e territoriais da base de Alagoinhas.', topStatus)}
-    <section class="panel analytics-filter-panel"><div class="analytics-filter-heading">${icon('filter')}<div><b>Filtros e recortes</b><small>Combine características e território para consultar a base.</small></div></div><form id="analytics-filter-form"><div class="analytics-filter-grid">${analyticsFilterSelect('age', 'Faixa etária', state.analyticsApplied.age)}${analyticsFilterSelect('gender', 'Gênero', state.analyticsApplied.gender)}${analyticsFilterSelect('race', 'Cor/Raça', state.analyticsApplied.race)}${analyticsFilterSelect('education', 'Escolaridade', state.analyticsApplied.education)}${analyticsFilterSelect('orientation', 'Sexualidade', state.analyticsApplied.orientation)}${analyticsFilterSelect('neighborhood', 'Bairro', state.analyticsApplied.neighborhood)}${analyticsFilterSelect('district', 'Distrito', state.analyticsApplied.district)}${analyticsFilterSelect('territory', 'Território', state.analyticsApplied.territory)}${analyticsFilterSelect('disability', 'Deficiência', state.analyticsApplied.disability)}${analyticsFilterSelect('streetSituation', 'Situação de rua', state.analyticsApplied.streetSituation)}<label class="analytics-filter"><span>Ano de referência</span><select name="cycle"><option value="">Todos</option><option value="2026" ${state.analyticsApplied.cycle === '2026' ? 'selected' : ''}>2026</option><option value="2024" ${state.analyticsApplied.cycle === '2024' ? 'selected' : ''}>2024</option></select></label></div><div class="analytics-filter-bottom"><span>${filterAccessText}</span><div><button type="button" class="button button-outline" data-action="clear-analytics-filters">Limpar</button><button type="submit" class="button button-primary">${icon('search')} Aplicar filtros</button></div></div></form></section>
-    <div class="overview-grid analytics-metrics"><article class="panel metric-card"><div class="metric-top"><span>Registros no recorte</span><span class="metric-icon">${icon('users')}</span></div><div class="metric-number">${rows.length}<span class="metric-trend">entrevistas</span></div><div class="metric-note">Base demonstrativa · recorte ${periodLabel}</div></article><article class="panel metric-card"><div class="metric-top"><span>Bairros no recorte</span><span class="metric-icon blue">${icon('map')}</span></div><div class="metric-number">${neighborhoods.length}<span class="metric-trend" style="color:#6887bb">territórios</span></div><div class="metric-note">Distribuição territorial</div></article><article class="panel metric-card"><div class="metric-top"><span>Com deficiência</span><span class="metric-icon gold">${icon('users')}</span></div><div class="metric-number">${disabledCount}<span class="metric-trend" style="color:#b28143">registros</span></div><div class="metric-note">Campo estatístico na base</div></article><article class="panel metric-card"><div class="metric-top"><span>Relatório</span><span class="metric-icon red">${icon('file')}</span></div><div class="metric-number" style="font-size:17px">Pronto<span class="metric-trend" style="color:#b56b63">para emitir</span></div><div class="metric-note">Recorte atual aplicado</div></article></div>
-    <div class="analytics-grid"><section class="panel chart-panel"><div class="panel-header"><div><h2 class="panel-title">Distribuição por faixa etária</h2><p class="panel-subtitle">Número de entrevistas no recorte atual</p></div><span class="chart-legend"><i></i> Registros</span></div><div class="bar-chart">${renderBars(rows, 'age')}</div></section>
-      <section class="panel chart-panel"><div class="panel-header"><div><h2 class="panel-title">Distribuição por raça/cor</h2><p class="panel-subtitle">Autodeclaração dos entrevistados</p></div><span class="chart-legend"><i class="gold-dot"></i> Registros</span></div><div class="race-chart">${raceCounts.length ? raceCounts.map(([label, count]) => `<div class="race-bar-item"><span class="race-bar-value">${count}</span><div class="race-bar-track"><i style="height:${Math.max(10, Math.round(count / Math.max(1, ...raceCounts.map(([, n]) => n)) * 100))}%"></i></div><small>${escapeHtml(label)}</small></div>`).join('') : '<div class="empty-chart">Sem dados para os filtros escolhidos.</div>'}</div></section>
-      <section class="panel map-panel"><div class="panel-header"><div><h2 class="panel-title">Distribuição por bairro</h2><p class="panel-subtitle">Mapa esquemático · totais do recorte</p></div><span class="map-scale">menor <i></i> maior</span></div><div class="map-canvas"><svg viewBox="0 0 310 205" role="img" aria-label="Mapa esquemático com totais por bairro">${mapSvg}</svg></div><div class="map-footnote">Representação ilustrativa para prototipação.</div></section>
-      <section class="panel report-panel"><div class="panel-header"><div><h2 class="panel-title">Resumo para relatório</h2><p class="panel-subtitle">Síntese do recorte selecionado</p></div>${icon('file')}</div><div class="report-summary"><div><span>Registros consultados</span><b>${rows.length}</b></div><div><span>Territórios com dados</span><b>${neighborhoods.length}</b></div><div><span>Grupo com deficiência</span><b>${disabledCount}</b></div><div><span>Referência</span><b>${periodLabel}</b></div></div><div class="report-callout">O relatório apresentará filtros selecionados, indicadores e gráficos do recorte atual.</div><button class="button button-primary report-export" data-action="export-analysis">${icon('download')} Exportar relatório PDF</button></section></div>
-    <section class="panel cross-panel"><div class="panel-header"><div><h2 class="panel-title">Cruzamento por cor/raça e gênero</h2><p class="panel-subtitle">Contagem de registros por combinação no recorte atual.</p></div>${crossBadge}</div><div class="table-wrap"><table><thead><tr><th>Cor/Raça</th>${filterOptions.gender.map(gender => `<th>${escapeHtml(gender)}</th>`).join('')}</tr></thead><tbody>${filterOptions.race.map(race => `<tr><td class="row-primary">${race}</td>${filterOptions.gender.map(gender => `<td>${rows.filter(row => row.race === race && row.gender === gender).length}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
-    ${renderAnalyticsBottomSection(rows)}`;
+  const activeFilterLabels = {
+    age: 'Faixa etária', gender: 'Gênero', race: 'Cor/raça', education: 'Escolaridade',
+    orientation: 'Sexualidade', neighborhood: 'Bairro', district: 'Distrito', territory: 'Território',
+    disability: 'Deficiência', streetSituation: 'Situação de rua', cycle: 'Ano'
+  };
+  const activeFilters = Object.entries(state.analyticsApplied)
+    .filter(([, value]) => value)
+    .map(([key, value]) => `<span class="analytics-filter-chip"><b>${escapeHtml(activeFilterLabels[key] || key)}</b>${escapeHtml(value)}</span>`);
+  const updateLabel = state.databaseMeta?.updatedAt || 'Data não informada';
+  const referenceLabel = state.databaseMeta?.reference || 'Ciclo não informado';
+  const crossMax = Math.max(1, ...filterOptions.race.flatMap(race => filterOptions.gender.map(gender => rows.filter(row => row.race === race && row.gender === gender).length)));
+
+  return `<div class="analytics-page">${heading('PAINEL DO OBSERVATÓRIO', 'Análise de dados', 'Explore indicadores demográficos e territoriais da base de Alagoinhas.', topStatus)}
+    <section class="panel analytics-meta-strip" aria-label="Informações da base"><div class="analytics-meta-item"><span class="analytics-meta-icon">${icon('database')}</span><span><small>Fonte</small><b>${escapeHtml(state.databaseMeta?.source || 'Base demonstrativa')}</b></span></div><div class="analytics-meta-item"><span class="analytics-meta-icon blue">${icon('clock')}</span><span><small>Última atualização da base</small><b>${escapeHtml(updateLabel)}</b></span></div><div class="analytics-meta-item"><span class="analytics-meta-icon gold">${icon('calendar')}</span><span><small>Referência</small><b>${escapeHtml(referenceLabel)}</b></span></div><div class="analytics-meta-access ${isFullAccess ? 'admin' : 'member'}">${icon(isFullAccess ? 'shield' : 'lock')}<span>${isFullAccess ? 'Visão completa · administrador' : 'Visão anonimizada · membro SEDES'}</span></div></section>
+    <section class="panel analytics-filter-panel"><div class="analytics-filter-heading"><span class="analytics-section-icon">${icon('filter')}</span><div><b>Filtros e recortes</b><small>Defina as dimensões da análise e aplique o recorte à página.</small></div><span class="analytics-filter-count">${activeFilters.length} filtro(s) ativo(s)</span></div><form id="analytics-filter-form"><div class="analytics-filter-grid">${analyticsFilterSelect('age', 'Faixa etária', state.analyticsApplied.age)}${analyticsFilterSelect('gender', 'Gênero', state.analyticsApplied.gender)}${analyticsFilterSelect('race', 'Cor/raça', state.analyticsApplied.race)}${analyticsFilterSelect('education', 'Escolaridade', state.analyticsApplied.education)}${analyticsFilterSelect('orientation', 'Sexualidade', state.analyticsApplied.orientation)}${analyticsFilterSelect('neighborhood', 'Bairro', state.analyticsApplied.neighborhood)}${analyticsFilterSelect('district', 'Distrito', state.analyticsApplied.district)}${analyticsFilterSelect('territory', 'Território', state.analyticsApplied.territory)}${analyticsFilterSelect('disability', 'Deficiência', state.analyticsApplied.disability)}${analyticsFilterSelect('streetSituation', 'Situação de rua', state.analyticsApplied.streetSituation)}<label class="analytics-filter"><span>Ano de referência</span><select name="cycle"><option value="">Todos</option><option value="2026" ${state.analyticsApplied.cycle === '2026' ? 'selected' : ''}>2026</option><option value="2024" ${state.analyticsApplied.cycle === '2024' ? 'selected' : ''}>2024</option></select></label></div><div class="analytics-filter-bottom"><span class="analytics-privacy-note">${filterAccessText}</span><div><button type="button" class="button button-outline" data-action="clear-analytics-filters">Limpar filtros</button><button type="submit" class="button button-primary">${icon('filter')} Aplicar análise</button></div></div></form><div class="analytics-applied-row"><small>RECORTE APLICADO</small>${activeFilters.length ? activeFilters.join('') : '<span class="analytics-no-filters">Todos os registros da base</span>'}</div></section>
+    <div class="overview-grid analytics-metrics"><article class="panel metric-card analytics-kpi"><div class="metric-top"><span>Entrevistas no recorte</span><span class="metric-icon">${icon('users')}</span></div><div class="metric-number">${analyticsDisplayCount(rows.length, isFullAccess)}<span class="metric-trend">registros</span></div><div class="metric-note">${rows.length ? `Ano de referência: ${escapeHtml(periodLabel)}` : 'Ajuste os filtros para ver resultados'}</div></article><article class="panel metric-card analytics-kpi"><div class="metric-top"><span>Bairros cobertos</span><span class="metric-icon blue">${icon('map')}</span></div><div class="metric-number">${neighborhoods.length}<span class="metric-trend">territórios</span></div><div class="metric-note">Com registros no recorte aplicado</div></article><article class="panel metric-card analytics-kpi"><div class="metric-top"><span>Com deficiência</span><span class="metric-icon gold">${icon('users')}</span></div><div class="metric-number">${analyticsDisplayCount(disabledCount, isFullAccess)}<span class="metric-trend">registros</span></div><div class="metric-note">Contagem conforme permissão do perfil</div></article><article class="panel metric-card analytics-kpi"><div class="metric-top"><span>Situação de rua</span><span class="metric-icon red">${icon('map')}</span></div><div class="metric-number">${analyticsDisplayCount(streetCount, isFullAccess)}<span class="metric-trend">registros</span></div><div class="metric-note">Dentro do recorte aplicado</div></article></div>
+    <div class="analytics-grid"><section class="panel chart-panel analytics-chart-age"><div class="panel-header"><div><span class="analytics-panel-eyebrow">PERFIL DEMOGRÁFICO</span><h2 class="panel-title">Distribuição por faixa etária</h2><p class="panel-subtitle">Participação de cada grupo no recorte atual</p></div><span class="chart-legend"><i></i> Entrevistas</span></div><div class="bar-chart">${renderBars(rows, 'age', isFullAccess)}</div></section>
+      <section class="panel chart-panel"><div class="panel-header"><div><span class="analytics-panel-eyebrow">AUTODECLARAÇÃO</span><h2 class="panel-title">Cor/raça</h2><p class="panel-subtitle">Distribuição dos registros por categoria</p></div><span class="chart-legend"><i class="gold-dot"></i> Entrevistas</span></div><div class="race-chart">${raceCounts.length ? raceCounts.map(([label, count]) => { const protectedCount = !isFullAccess && count < ANALYTICS_MIN_GROUP_SIZE; const height = protectedCount ? 9 : Math.max(10, Math.round(count / Math.max(1, ...raceCounts.map(([, n]) => n)) * 100)); return `<div class="race-bar-item"><span class="race-bar-value">${analyticsDisplayCount(count, isFullAccess)}</span><div class="race-bar-track" role="img" aria-label="${escapeHtml(label)}: ${protectedCount ? 'menos de cinco registros' : `${count} registros`}"><i style="height:${height}%"></i></div><small>${escapeHtml(label)}</small></div>`; }).join('') : '<div class="empty-chart">Sem dados para os filtros escolhidos.</div>'}</div><div class="analytics-chart-note">${isFullAccess ? 'Contagens exatas disponíveis para este perfil.' : 'Contagens menores que 5 são protegidas.'}</div></section>
+      <section class="panel map-panel"><div class="panel-header"><div><span class="analytics-panel-eyebrow">DISTRIBUIÇÃO TERRITORIAL</span><h2 class="panel-title">Registros por bairro</h2><p class="panel-subtitle">Intensidade da cor representa o volume do recorte</p></div><span class="map-scale">0 <i></i> ${isFullAccess ? 'maior' : '5+'}</span></div><div class="map-canvas"><svg viewBox="0 0 310 205" role="img" aria-label="Mapa esquemático com distribuição por bairro">${mapSvg}</svg></div><div class="map-footnote">Mapa esquemático para prototipação · ${isFullAccess ? 'contagens exatas' : 'grupos abaixo de 5 protegidos'}.</div></section>
+      <section class="panel report-panel"><div class="panel-header"><div><span class="analytics-panel-eyebrow">SÍNTESE EXECUTIVA</span><h2 class="panel-title">Resumo para relatório</h2><p class="panel-subtitle">O retrato do recorte aplicado</p></div><span class="report-icon">${icon('file')}</span></div><div class="report-summary"><div><span>Registros consultados</span><b>${analyticsDisplayCount(rows.length, isFullAccess)}</b></div><div><span>Bairros com dados</span><b>${neighborhoods.length}</b></div><div><span>Com deficiência</span><b>${analyticsDisplayCount(disabledCount, isFullAccess)}</b></div><div><span>Referência</span><b>${escapeHtml(periodLabel)}</b></div><div><span>Atualizada em</span><b>${escapeHtml(updateLabel)}</b></div></div><div class="report-callout">O relatório considera os filtros, indicadores e gráficos exibidos nesta análise.</div><button class="button button-primary report-export" data-action="export-analysis">${icon('download')} Exportar relatório PDF</button></section></div>
+    <section class="panel cross-panel"><div class="panel-header"><div><span class="analytics-panel-eyebrow">ANÁLISE COMBINADA</span><h2 class="panel-title">Cor/raça por gênero</h2><p class="panel-subtitle">Matriz de distribuição dos registros no recorte aplicado</p></div>${crossBadge}</div><div class="table-wrap"><table class="analytics-heatmap"><thead><tr><th>Cor/raça</th>${filterOptions.gender.map(gender => `<th>${escapeHtml(gender)}</th>`).join('')}</tr></thead><tbody>${filterOptions.race.map(race => `<tr><td class="row-primary">${escapeHtml(race)}</td>${filterOptions.gender.map(gender => { const count = rows.filter(row => row.race === race && row.gender === gender).length; const suppressed = !isFullAccess && count > 0 && count < ANALYTICS_MIN_GROUP_SIZE; const shade = !suppressed && count ? Math.min(0.42, 0.08 + count / crossMax * 0.34) : 0; return `<td class="${suppressed ? 'is-suppressed' : count ? 'has-value' : 'is-empty'}" ${shade ? `style="--heat:${shade.toFixed(2)}"` : ''} aria-label="${escapeHtml(race)} e ${escapeHtml(gender)}: ${suppressed ? 'contagem protegida, menos de cinco' : count}">${analyticsDisplayCount(count, isFullAccess)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><div class="analytics-chart-note">${isFullAccess ? 'A matriz apresenta contagens exatas.' : 'Valores de 1 a 4 são exibidos como “&lt;5”; zeros indicam ausência de registros no recorte.'}</div></section>
+    ${renderAnalyticsBottomSection(rows)}</div>`;
 }
 
 function renderDataChat() {
