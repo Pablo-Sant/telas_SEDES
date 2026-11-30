@@ -51,13 +51,6 @@
       otherKey: 'raceOther'
     },
     {
-      id: 'age',
-      title: 'Faixa Etária',
-      help: 'Sem coleta de data de nascimento ou idade exata para proteger o anonimato.',
-      options: ['Até 17 anos', '18 a 24 anos', '25 a 29 anos', '30 a 39 anos', '40 a 49 anos', '50 a 59 anos', '60 anos ou mais'],
-      escapes: ['Prefiro não responder']
-    },
-    {
       id: 'education',
       title: 'Escolaridade',
       help: 'Grau de instrução informado pelo participante.',
@@ -94,6 +87,9 @@
   ];
 
   const defaultAnswers = () => ({
+    fullName: '',
+    age: '',
+    cpf: '',
     orientation: '',
     orientationOther: '',
     gender: '',
@@ -111,7 +107,7 @@
   });
 
   const iState = {
-    screen: 'login', // login | pin | setup | home | consent | quiz | drafts | sync
+    screen: 'login', // login | pin | setup | home | participant | consent | quiz | drafts | sync
     unlocked: false,
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
     simulateError: false,
@@ -119,6 +115,7 @@
     pinInput: '',
     pinError: '',
     quizStep: 0, // 0..7 = questions, 8 = review
+    participant: { fullName: '', age: '', cpf: '' },
     activeDraftId: null,
     lastSavedAt: '',
     syncing: false,
@@ -178,6 +175,13 @@
     return window.SedesPortal ? window.SedesPortal.icon(name, cls) : '';
   }
 
+  function formatCpf(value) {
+    return String(value ?? '').replace(/\D/g, '').slice(0, 11)
+      .replace(/(\d{3})(\d)/, '$1.$2')
+      .replace(/(\d{3})(\d)/, '$1.$2')
+      .replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+  }
+
   function toast(msg) {
     if (window.SedesPortal) window.SedesPortal.showToast(msg);
   }
@@ -195,7 +199,6 @@
     if (answers.orientation) n++;
     if (answers.gender) n++;
     if (answers.race) n++;
-    if (answers.age) n++;
     if (answers.education) n++;
     if (answers.income) n++;
     if (answers.disabilityStatus) n++;
@@ -219,17 +222,15 @@
         return answers.race === 'Outra' && answers.raceOther
           ? `Outra: ${answers.raceOther}` : answers.race;
       case 3:
-        return answers.age || null;
-      case 4:
         return answers.education || null;
-      case 5:
+      case 4:
         return answers.income || null;
-      case 6:
+      case 5:
         if (!answers.disabilityStatus) return null;
         if (answers.disabilityStatus !== 'Sim') return answers.disabilityStatus;
         if (!answers.disabilityTypes?.length) return 'Sim (tipo não especificado)';
         return `Sim: ${answers.disabilityTypes.map(t => t === 'Outra' && answers.disabilityOther ? `Outra (${answers.disabilityOther})` : t).join(', ')}`;
-      case 7:
+      case 6:
         if (!answers.municipality) return null;
         return answers.municipality === 'Outro município' && answers.municipalityOther
           ? `Outro município: ${answers.municipalityOther}` : answers.municipality;
@@ -240,6 +241,10 @@
 
   function createDraft() {
     const now = new Date();
+    const answers = defaultAnswers();
+    answers.fullName = iState.participant.fullName;
+    answers.age = iState.participant.age;
+    answers.cpf = iState.participant.cpf;
     const draft = {
       id: `RASC-${Date.now().toString(36).toUpperCase()}`,
       createdAt: formatTime(now),
@@ -247,7 +252,7 @@
       step: 0,
       campaignName: iState.persisted.context.campaignName,
       postName: iState.persisted.context.postName,
-      answers: defaultAnswers()
+      answers
     };
     iState.persisted.drafts.unshift(draft);
     iState.activeDraftId = draft.id;
@@ -517,7 +522,7 @@
           <h2>${esc(ctx.campaignName)}</h2>
           <p>${esc(ctx.postName)}</p>
           <div class="m-hero-footer">
-            <span class="m-hero-badge">${ic('shield')} Coleta 100% anônima</span>
+            <span class="m-hero-badge">${ic('shield')} Dados pessoais protegidos</span>
             <button type="button" class="m-light-btn" data-m-nav="setup">Alterar posto</button>
           </div>
         </div>
@@ -558,6 +563,36 @@
     `;
   }
 
+  function renderParticipantScreen() {
+    const cancelBtn = `<button type="button" class="mobile-chip-btn" data-m-nav="home">Cancelar</button>`;
+    return `
+      ${renderHeader('Dados do Participante', 'Identificação antes da entrevista', cancelBtn)}
+      <div class="mobile-body">
+        <div class="m-card">
+          <div class="question-eyebrow">Obrigatório antes do questionário</div>
+          <h2>Identificar este atendimento</h2>
+          <p>Os dados abaixo serão usados para manter a consistência dos registros e evitar duplicidades.</p>
+        </div>
+        <form id="m-participant-form" class="m-card m-form">
+          <div class="m-field">
+            <label class="field-label" for="m-full-name">Nome completo</label>
+            <input class="input" id="m-full-name" name="fullName" autocomplete="name" maxlength="120" placeholder="Digite o nome completo" value="${esc(iState.participant.fullName)}">
+          </div>
+          <div class="m-field">
+            <label class="field-label" for="m-age">Idade</label>
+            <input class="input" id="m-age" name="age" type="number" min="1" max="120" inputmode="numeric" placeholder="Informe a idade" value="${esc(iState.participant.age)}">
+          </div>
+          <div class="m-field">
+            <label class="field-label" for="m-cpf">CPF</label>
+            <input class="input" id="m-cpf" name="cpf" maxlength="14" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" value="${esc(iState.participant.cpf)}">
+            <small style="display:block;margin-top:6px;color:#718592">CPF protegido por medidas de segurança e acesso restrito.</small>
+          </div>
+          <button type="submit" class="button button-primary m-primary-cta">${ic('check')} Continuar para o consentimento</button>
+        </form>
+      </div>
+    `;
+  }
+
   function renderConsentScreen() {
     const cancelBtn = `<button type="button" class="mobile-chip-btn" data-m-nav="home">Cancelar</button>`;
     return `
@@ -565,12 +600,12 @@
       <div class="mobile-body">
         <div class="m-card">
           <div class="question-eyebrow">Roteiro oficial para leitura em voz alta</div>
-          <h2>Garantia de Anonimato</h2>
+          <h2>Consentimento e proteção de dados</h2>
           <div class="consent-script">
-            “Olá! Estamos realizando uma pesquisa estatística da <strong>SEDES de Alagoinhas</strong> para melhorar as políticas públicas do município. A participação é <strong>totalmente voluntária e anônima</strong>: não coletamos nome, CPF, RG, telefone ou endereço, e você pode pular qualquer pergunta ou interromper a qualquer momento. Você aceita participar?”
+            “Olá! Estamos realizando uma pesquisa estatística da <strong>SEDES de Alagoinhas</strong> para melhorar as políticas públicas do município. A participação é voluntária. Registramos nome completo, idade e CPF para evitar duplicidades e manter a consistência dos registros, com armazenamento protegido e acesso restrito. As respostas podem ser omitidas e a entrevista pode ser interrompida a qualquer momento. Você aceita participar?”
           </div>
           <ul class="consent-bullets">
-            <li>Sem coleta de dados pessoais identificáveis.</li>
+            <li>Dados pessoais protegidos por medidas de segurança e acesso restrito.</li>
             <li>Omissão voluntária permitida em todas as perguntas.</li>
             <li>Em caso de recusa, apenas a contagem anônima é registrada.</li>
           </ul>
@@ -686,6 +721,11 @@
   }
 
   function renderQuizReview(draft) {
+    const participantRows = `
+      <div class="review-row">
+        <div><small>Dados protegidos do participante</small><b>${esc(draft.answers.fullName)} · ${esc(draft.answers.age)} anos · CPF ${esc(draft.answers.cpf)}</b></div>
+      </div>
+    `;
     const rows = QUESTION_DEFS.map((def, idx) => {
       const value = formatAnswerSummary(idx, draft.answers);
       return `
@@ -704,11 +744,11 @@
         <div class="question-eyebrow">Conferência rápida</div>
         <h2 class="question-title">Revisão das respostas</h2>
         <p class="question-help">Itens deixados em branco serão registrados como omissão voluntária, sem bloquear o envio.</p>
-        <div>${rows}</div>
+        <div>${participantRows}${rows}</div>
       </div>
       <div class="m-card" style="background:#f3faf7;border-color:#cde5dd">
         <p style="font-size:11px;color:#275d4d">
-          ${ic('shield')} Ao selar, nenhum dado pessoal identificável é incluído. ${iState.isOnline ? 'Será enviado imediatamente ao servidor.' : 'Ficará salvo na fila offline até o retorno da internet.'}
+          ${ic('shield')} Nome, idade e CPF serão mantidos com acesso restrito e medidas de segurança. ${iState.isOnline ? 'O registro será sincronizado imediatamente.' : 'Ficará salvo na fila offline até o retorno da internet.'}
         </p>
       </div>
     `;
@@ -878,6 +918,7 @@
     if (iState.screen === 'login') screenHtml = renderLoginScreen();
     else if (iState.screen === 'pin') screenHtml = renderPinScreen();
     else if (iState.screen === 'setup') screenHtml = renderSetupScreen();
+    else if (iState.screen === 'participant') screenHtml = renderParticipantScreen();
     else if (iState.screen === 'consent') screenHtml = renderConsentScreen();
     else if (iState.screen === 'quiz') screenHtml = renderQuizScreen();
     else if (iState.screen === 'drafts') screenHtml = renderDraftsScreen();
@@ -1043,7 +1084,8 @@
       return;
     }
     if (action === 'start-consent') {
-      iState.screen = 'consent';
+      iState.participant = { fullName: '', age: '', cpf: '' };
+      iState.screen = 'participant';
       render();
       return;
     }
@@ -1123,6 +1165,20 @@
     const root = document.querySelector('#interviewer-view');
     if (!root || root.hidden || !root.contains(event.target)) return;
 
+    if (event.target.id === 'm-cpf') {
+      event.target.value = formatCpf(event.target.value);
+      iState.participant.cpf = event.target.value;
+      return;
+    }
+    if (event.target.id === 'm-full-name') {
+      iState.participant.fullName = event.target.value;
+      return;
+    }
+    if (event.target.id === 'm-age') {
+      iState.participant.age = event.target.value;
+      return;
+    }
+
     const field = event.target.dataset.mText;
     if (!field) return;
     const draft = activeDraft();
@@ -1159,6 +1215,31 @@
   document.addEventListener('submit', event => {
     const root = document.querySelector('#interviewer-view');
     if (!root || root.hidden || !root.contains(event.target)) return;
+
+    if (event.target.id === 'm-participant-form') {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const fullName = String(data.get('fullName') || '').trim();
+      const age = Number(data.get('age'));
+      const cpfDigits = String(data.get('cpf') || '').replace(/\D/g, '');
+      if (fullName.length < 5) {
+        iState.loginError = '';
+        toast('Informe o nome completo do participante.');
+        return;
+      }
+      if (!Number.isInteger(age) || age < 1 || age > 120) {
+        toast('Informe uma idade válida.');
+        return;
+      }
+      if (cpfDigits.length !== 11) {
+        toast('Informe um CPF válido com 11 dígitos.');
+        return;
+      }
+      iState.participant = { fullName, age: String(age), cpf: formatCpf(cpfDigits) };
+      iState.screen = 'consent';
+      render();
+      return;
+    }
 
     if (event.target.id === 'm-login-form') {
       event.preventDefault();
